@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Smart Systems Building"
+description = "An interactive educational smart-building simulator that demonstrates how HVAC, sensors, and automation respond to temperature settings across building zones."
+version = "1.0.0"
+id = "artifacts/smart-building-demo"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23201
+
+[services.development]
+run = "pnpm --filter @workspace/smart-building-demo run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/smart-building-demo", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/smart-building-demo/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23201"
+BASE_PATH = "/"
