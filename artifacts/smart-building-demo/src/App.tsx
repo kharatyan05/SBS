@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -7,8 +7,9 @@ import NotFound from '@/pages/not-found';
 import { Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
 import {
   Activity, AlertCircle, Armchair, ArrowDown, ArrowUp, Clock3, CloudSun,
-  Fan, Gauge, Lightbulb, Minus, Play, Plus, Power, RotateCcw, Snowflake,
-  Sun, Thermometer, Wind, Zap,
+  CreditCard, DoorClosed, DoorOpen, Fan, Gauge, Lightbulb, LogOut, Minus,
+  Play, Plus, Power, RotateCcw, ShieldCheck, ShieldX, Snowflake, Sun,
+  Thermometer, Wind, Zap,
 } from 'lucide-react';
 
 type Zone = {
@@ -25,6 +26,7 @@ type Zone = {
 };
 type FeedItem = { id: number; text: string; time: string };
 type HvacState = 'heat' | 'cool' | 'off';
+type AccessResult = 'granted' | 'denied' | 'exit' | null;
 
 const initialZones: Zone[] = [
   { id: 'lobby', name: 'Մուտքի սրահ', type: 'Մուտքի հարկ · ընդհանուր գոտի', temp: 20.8, target: 22, people: 0, co2: 520, daylight: 18, mode: 'auto', manual: 'off' },
@@ -35,6 +37,11 @@ const initialZones: Zone[] = [
 const outdoorTemp = 13.6;
 const EMPTY_SETBACK = 19;
 const queryClient = new QueryClient();
+const accessCards = [
+  { id: 'staff-204', label: 'Աշխատակից · AS-204', authorized: true },
+  { id: 'visitor-018', label: 'Այցելու · V-018', authorized: true },
+  { id: 'unknown-000', label: 'Չգրանցված քարտ · X-000', authorized: false },
+] as const;
 const comfortRange = (target: number) => `${(target - 0.5).toFixed(1)}–${(target + 0.5).toFixed(1)}°C`;
 const effectiveTarget = (zone: Zone) => zone.people > 0 ? zone.target : EMPTY_SETBACK;
 const isLightOn = (zone: Zone) => zone.people > 0 && zone.daylight < 55;
@@ -51,6 +58,10 @@ function Home() {
   const [selectedId, setSelectedId] = useState('studio');
   const [running, setRunning] = useState(true);
   const [peopleAmount, setPeopleAmount] = useState(1);
+  const [selectedCardId, setSelectedCardId] = useState<(typeof accessCards)[number]['id']>('staff-204');
+  const [doorOpen, setDoorOpen] = useState(false);
+  const [accessResult, setAccessResult] = useState<AccessResult>(null);
+  const doorTimerRef = useRef<number | null>(null);
   const [feed, setFeed] = useState<FeedItem[]>([
     { id: 3, text: 'Բոլոր սենյակները դատարկ են․ լույսերն անջատված են, ջերմակարգիչը՝ 19°C խնայող ռեժիմում', time: 'Հիմա' },
     { id: 2, text: 'Շենքի սենսորներն ու կառավարման կանոնները պատրաստ են փորձարկման', time: 'Հիմա' },
@@ -95,6 +106,57 @@ function Home() {
     const people = Math.max(0, zone.people - amount);
     updateZone({ people }, `${amount} ${amount === 1 ? 'մարդ դուրս եկավ' : 'մարդ դուրս եկան'} «${zone.name}»-ից․ այժմ ներսում՝ ${people}`);
   };
+  const openAccessDoor = () => {
+    setDoorOpen(true);
+    if (doorTimerRef.current !== null) window.clearTimeout(doorTimerRef.current);
+    doorTimerRef.current = window.setTimeout(() => {
+      setDoorOpen(false);
+      doorTimerRef.current = null;
+      addFeed('Մուտքի դուռը ավտոմատ փակվեց և կողպվեց');
+    }, 2200);
+    addFeed('Մուտքի դուռը բացվեց կարճ ժամանակով');
+  };
+  const scanAccessCard = () => {
+    if (doorOpen) return;
+    const card = accessCards.find((item) => item.id === selectedCardId);
+    if (!card?.authorized) {
+      setAccessResult('denied');
+      addFeed(`Մուտքը մերժվեց․ ${card?.label ?? 'քարտը'} արտոնված չէ`);
+      return;
+    }
+
+    const lobby = zones.find((item) => item.id === 'lobby');
+    if (!lobby) return;
+    const updatedLobby = { ...lobby, people: lobby.people + 1 };
+    setZones((current) => current.map((item) => item.id === 'lobby' ? updatedLobby : item));
+    setSelectedId('lobby');
+    setAccessResult('granted');
+    if (!isLightOn(lobby) && isLightOn(updatedLobby)) {
+      addFeed(`Լուսավորությունը միացավ․ ${lobby.name} սենյակում մարդ կա, ցերեկային լույսը՝ ${lobby.daylight}%`);
+    }
+    if (lobby.people === 0) {
+      addFeed(`Ջերմակարգիչը անցավ հարմարավետության ռեժիմի․ դատարկ սենյակի ${EMPTY_SETBACK}°C թիրախից՝ ${lobby.target.toFixed(1)}°C`);
+    }
+    addFeed(`Մուտքը թույլատրվեց․ ${card.label} քարտը հաստատվեց`);
+    openAccessDoor();
+  };
+  const simulateFreeExit = () => {
+    if (doorOpen) return;
+    const lobby = zones.find((item) => item.id === 'lobby');
+    if (!lobby || lobby.people === 0) return;
+    const updatedLobby = { ...lobby, people: lobby.people - 1 };
+    setZones((current) => current.map((item) => item.id === 'lobby' ? updatedLobby : item));
+    setSelectedId('lobby');
+    setAccessResult('exit');
+    if (isLightOn(lobby) && !isLightOn(updatedLobby)) {
+      addFeed(`Լուսավորությունն անջատվեց․ ${updatedLobby.name} սենյակը դատարկ է`);
+    }
+    if (updatedLobby.people === 0) {
+      addFeed(`Ջերմակարգիչը անցավ դատարկ սենյակի ռեժիմի․ թիրախը ${lobby.target.toFixed(1)}°C-ից դարձավ ${EMPTY_SETBACK}°C`);
+    }
+    addFeed('Ազատ ելք․ ելքի սենսորը գրանցեց մեկ մարդու դուրս գալը');
+    openAccessDoor();
+  };
   const setMode = (mode: 'auto' | 'manual') => {
     if (zone.mode === mode) return;
     updateZone({ mode }, mode === 'auto' ? 'Կլիմայի կառավարումը վերադարձավ ավտոմատ ռեժիմի' : 'Կլիմայի ձեռքով կառավարումը միացված է');
@@ -112,6 +174,13 @@ function Home() {
     setZones(initialZones.map((item) => ({ ...item })));
     setSelectedId('studio');
     setPeopleAmount(1);
+    setSelectedCardId('staff-204');
+    setDoorOpen(false);
+    setAccessResult(null);
+    if (doorTimerRef.current !== null) {
+      window.clearTimeout(doorTimerRef.current);
+      doorTimerRef.current = null;
+    }
     setRunning(true);
     setClock(0);
     setFeed([{ id: Date.now(), text: 'Սիմուլյացիան վերակայվեց․ բոլոր գոտիները դատարկ են, ջերմակարգիչի դատարկ սենյակի թիրախը՝ 19°C', time: 'Հիմա' }]);
@@ -131,6 +200,10 @@ function Home() {
     }, 1100);
     return () => window.clearInterval(timer);
   }, [running]);
+
+  useEffect(() => () => {
+    if (doorTimerRef.current !== null) window.clearTimeout(doorTimerRef.current);
+  }, []);
 
   const currentMinutes = String(9 + Math.floor(clock / 30)).padStart(2, '0');
   const currentSeconds = String((clock * 2) % 60).padStart(2, '0');
@@ -206,6 +279,49 @@ function Home() {
                 </div>
                 <div className="building-legend"><span className="legend-item"><i className="legend-swatch glow" /> Ավտոմատ լույսը միացված է</span><span className="legend-item"><i className="legend-swatch" /> Լույսն անջատված է</span><span className="legend-item"><Armchair size={11} /> Ներկաների քանակը</span></div>
               </div>
+            </section>
+
+            <section className="panel access-panel" aria-label="Մուտքի վերահսկման սիմուլյացիա">
+              <div className="section-heading">
+                <div>
+                  <h2>Մուտքի վերահսկում</h2>
+                  <small>Քարտային անցակետ · ցուցադրական ռեժիմ</small>
+                </div>
+                <span className={`access-chip ${doorOpen ? 'open' : 'secured'}`}>
+                  {doorOpen ? <DoorOpen size={14} /> : <ShieldCheck size={14} />}
+                  {doorOpen ? 'Դուռը բաց է' : 'Կողպված է'}
+                </span>
+              </div>
+              <div className={`access-status ${doorOpen ? 'open' : 'secured'}`} data-testid="access-door-status" aria-live="polite">
+                <span className="access-door-icon">{doorOpen ? <DoorOpen size={21} /> : <DoorClosed size={21} />}</span>
+                <span className="access-status-copy">
+                  <strong>{doorOpen ? 'Մուտքը թույլատրված է' : 'Անցակետը պատրաստ է'}</strong>
+                  <small>{doorOpen ? 'Դուռը շուտով ավտոմատ կփակվի և կկողպվի' : 'Ընտրեք քարտ և սեղմեք «Ստուգել քարտը»'}</small>
+                </span>
+                <span className="access-reader"><span />ՔԱՐՏ ԸՆԹԵՐՑՈՂ</span>
+              </div>
+              <div className="access-controls">
+                <div className="access-card-select">
+                  <label htmlFor="access-card">Մուտքի քարտ</label>
+                  <select id="access-card" value={selectedCardId} onChange={(event) => setSelectedCardId(event.target.value as (typeof accessCards)[number]['id'])} data-testid="access-card-select">
+                    {accessCards.map((card) => <option key={card.id} value={card.id}>{card.label}</option>)}
+                  </select>
+                </div>
+                <div className="access-actions">
+                  <button type="button" className="access-primary" onClick={scanAccessCard} disabled={doorOpen} data-testid="access-scan-card">
+                    <CreditCard size={15} /> Ստուգել քարտը
+                  </button>
+                  <button type="button" className="access-exit" onClick={simulateFreeExit} disabled={doorOpen || !zones.find((item) => item.id === 'lobby')?.people} data-testid="access-free-exit">
+                    <LogOut size={15} /> Ազատ ելք
+                  </button>
+                </div>
+              </div>
+              <p className={`access-result ${accessResult ?? 'idle'}`} role="status" aria-live="polite" data-testid="access-last-result">
+                {accessResult === 'granted' ? <><ShieldCheck size={14} /> Մուտքը թույլատրվեց․ մարդը գրանցվեց մուտքի սրահում</> :
+                  accessResult === 'denied' ? <><ShieldX size={14} /> Մուտքը մերժվեց․ քարտն արտոնված չէ</> :
+                    accessResult === 'exit' ? <><LogOut size={14} /> Ելքը գրանցվեց առանց քարտի</> :
+                      'Սա միայն սիմուլյացիա է, իրական դռան չի միացված։'}
+              </p>
             </section>
 
             <article className="room-card" data-testid="card-selected-zone">
