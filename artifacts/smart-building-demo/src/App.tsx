@@ -236,7 +236,7 @@ function Home() {
 
       <main className="main-wrap">
         <section className="intro">
-          <div><div className="eyebrow">ՎԻՐՏՈՒԱԼ ՇԵՆՔ · ՈՒՍՈՒՄՆԱԿԱՆ ԼԱԲ</div><h1>Մարդը մտնում է։<br className="mobile-break" /> Շենքը պատասխանում է։</h1><p>Փորձարկեք, թե ինչպես են մարդիկ, լույսն ու սենսորները փոխում սենյակի պայմանները։</p></div>
+          <div><div className="eyebrow">ԽԵԼԱՑԻ ՇԵՆՔԻ ՍԻՄՈՒԼՅԱՑԻԱ</div><h1>Շենքը հարմարվում է մարդկանց։</h1><p>Դիտարկեք, թե ինչպես են մարդկանց ներկայությունն ու սենսորները կառավարում լուսավորությունն ու ջերմաստիճանը։</p></div>
           <div className="weather-chip"><span className="weather-icon"><CloudSun size={22} /></span><div><strong>{outdoorTemp.toFixed(1)}°C</strong><span>Դրսի ջերմաստիճան · կայուն</span></div></div>
         </section>
 
